@@ -52,6 +52,8 @@ fn resolve_target_time_from(
     now.time_zone()
         .to_ambiguous_zoned_datetime(target)
         .unambiguous()
+        // Drop jiff's error so that, as with chrono, no cause is chained under it.
+        .ok()
         .context("Failed to resolve target time")
 }
 
@@ -488,7 +490,8 @@ mod tests {
         let now = civil(now).to_zoned_datetime(tz).unwrap();
         resolve_target_time_from(time, &now)
             .map(|z| z.strftime("%Y-%m-%d %H:%M:%S %:z").to_string())
-            .map_err(|e| e.to_string())
+            // `{:#}` includes the whole cause chain, as `main` would print it.
+            .map_err(|e| format!("{:#}", e))
     }
 
     #[test]
