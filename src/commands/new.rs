@@ -37,19 +37,28 @@ where
 
 /// Parse HH:MM (or HH:MM:SS) and resolve to the nearest date occurrence.
 /// Returns the resolved local datetime.
-pub fn resolve_target_time(time_str: &str) -> anyhow::Result<chrono::DateTime<chrono::Local>> {
+pub fn resolve_target_time(time_str: &str) -> anyhow::Result<jiff::ZonedDateTime> {
+    resolve_target_time_from(time_str, &jiff::ZonedDateTime::now())
+}
+
+fn resolve_target_time_from(
+    time_str: &str,
+    now: &jiff::ZonedDateTime,
+) -> anyhow::Result<jiff::ZonedDateTime> {
     let target_time = parse_target_time(time_str)?;
-    let now = chrono::Local::now();
-    nearest_occurrence(now.naive_local(), target_time)
-        .and_local_timezone(chrono::Local)
-        .single()
+    let target = nearest_occurrence(now.datetime(), target_time)?;
+    // Like chrono's `single()`: a time skipped or repeated by a DST change is an
+    // error rather than being silently resolved to one side.
+    now.time_zone()
+        .to_ambiguous_zoned_datetime(target)
+        .unambiguous()
         .context("Failed to resolve target time")
 }
 
 /// Parse HH:MM or HH:MM:SS.
-fn parse_target_time(time_str: &str) -> anyhow::Result<chrono::NaiveTime> {
-    chrono::NaiveTime::parse_from_str(time_str, "%H:%M")
-        .or_else(|_| chrono::NaiveTime::parse_from_str(time_str, "%H:%M:%S"))
+fn parse_target_time(time_str: &str) -> anyhow::Result<jiff::civil::Time> {
+    jiff::civil::Time::strptime("%H:%M", time_str)
+        .or_else(|_| jiff::civil::Time::strptime("%H:%M:%S", time_str))
         .map_err(|_| {
             anyhow::anyhow!(
                 "Invalid time format: '{}'. Use HH:MM (e.g. 21:00)",
@@ -61,45 +70,49 @@ fn parse_target_time(time_str: &str) -> anyhow::Result<chrono::NaiveTime> {
 /// Pick whichever of yesterday, today and tomorrow at `time` is nearest to `now`.
 /// On a tie the earlier candidate wins.
 fn nearest_occurrence(
-    now: chrono::NaiveDateTime,
-    time: chrono::NaiveTime,
-) -> chrono::NaiveDateTime {
-    let today = now.date().and_time(time);
-    let tomorrow = today + chrono::Duration::days(1);
-    let yesterday = today - chrono::Duration::days(1);
+    now: jiff::civil::DateTime,
+    time: jiff::civil::Time,
+) -> anyhow::Result<jiff::civil::DateTime> {
+    let day = jiff::SignedDuration::from_hours(24);
+    let today = now.date().to_datetime(time);
+    let tomorrow = today.checked_add(day)?;
+    let yesterday = today.checked_sub(day)?;
     let candidates = [yesterday, today, tomorrow];
-    *candidates
+    Ok(*candidates
         .iter()
-        .min_by_key(|c| ((**c) - now).abs())
-        .unwrap()
+        .min_by_key(|c| c.duration_since(now).abs())
+        .unwrap())
 }
 
 /// The line printed once before the countdown starts.
-fn waiting_message(target: chrono::NaiveDateTime, wait: chrono::Duration) -> String {
+fn waiting_message(target: jiff::civil::DateTime, wait: jiff::SignedDuration) -> String {
     format!(
         "Waiting until {} ({:.0}s remaining)... Press Ctrl+C to cancel.",
-        target.format("%H:%M"),
-        wait.num_seconds(),
+        target.strftime("%H:%M"),
+        wait.as_secs(),
     )
 }
 
 /// The countdown line, or `None` once the target has been reached.
-fn countdown_line(remaining: chrono::Duration) -> Option<String> {
-    if remaining <= chrono::Duration::zero() {
+fn countdown_line(remaining: jiff::SignedDuration) -> Option<String> {
+    if remaining <= jiff::SignedDuration::ZERO {
         return None;
     }
-    let secs = remaining.num_seconds();
+    let secs = remaining.as_secs();
     let mins = secs / 60;
     let secs = secs % 60;
     Some(format!("\r\x1b[K  {}m {:02}s remaining...", mins, secs))
 }
 
 /// Wait until the specified time, showing a countdown.
-pub async fn wait_until(target: chrono::DateTime<chrono::Local>) -> anyhow::Result<()> {
-    let now = chrono::Local::now();
+pub async fn wait_until(target: jiff::ZonedDateTime) -> anyhow::Result<()> {
+    let now = jiff::ZonedDateTime::now();
     if target > now {
-        println!("{}", waiting_message(target.naive_local(), target - now));
-        while let Some(line) = countdown_line(target - chrono::Local::now()) {
+        println!(
+            "{}",
+            waiting_message(target.datetime(), target.duration_since(&now))
+        );
+        while let Some(line) = countdown_line(target.duration_since(&jiff::ZonedDateTime::now())) {
             eprint!("{}", line);
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
         }
@@ -314,31 +327,28 @@ mod tests {
 
     // Helpers that build the time-crate values; the assertions below only
     // compare strings, so they stay the same across a change of time crate.
-    fn civil(s: &str) -> chrono::NaiveDateTime {
-        chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M:%S").unwrap()
+    fn civil(s: &str) -> jiff::civil::DateTime {
+        jiff::civil::DateTime::strptime("%Y-%m-%d %H:%M:%S", s).unwrap()
     }
 
-    fn fmt_civil(dt: chrono::NaiveDateTime) -> String {
-        dt.format("%Y-%m-%d %H:%M:%S").to_string()
+    fn fmt_civil(dt: jiff::civil::DateTime) -> String {
+        dt.strftime("%Y-%m-%d %H:%M:%S").to_string()
     }
 
-    fn fmt_time(t: chrono::NaiveTime) -> String {
-        t.format("%H:%M:%S").to_string()
+    fn fmt_time(t: jiff::civil::Time) -> String {
+        t.strftime("%H:%M:%S").to_string()
     }
 
-    fn secs(n: i64) -> chrono::Duration {
-        chrono::Duration::seconds(n)
+    fn secs(n: i64) -> jiff::SignedDuration {
+        jiff::SignedDuration::from_secs(n)
     }
 
-    fn millis(n: i64) -> chrono::Duration {
-        chrono::Duration::milliseconds(n)
+    fn millis(n: i64) -> jiff::SignedDuration {
+        jiff::SignedDuration::from_millis(n)
     }
 
     fn nearest(now: &str, time: &str) -> String {
-        fmt_civil(nearest_occurrence(
-            civil(now),
-            parse_target_time(time).unwrap(),
-        ))
+        fmt_civil(nearest_occurrence(civil(now), parse_target_time(time).unwrap()).unwrap())
     }
 
     #[test]
@@ -388,7 +398,9 @@ mod tests {
 
     #[test]
     fn parse_accepts_leap_second() {
-        assert_eq!(fmt_time(parse_target_time("23:59:60").unwrap()), "23:59:60");
+        // chrono kept this as a leap second (23:59:60); jiff clamps it to
+        // 23:59:59. Accepted on purpose when moving to jiff (#189).
+        assert_eq!(fmt_time(parse_target_time("23:59:60").unwrap()), "23:59:59");
     }
 
     #[test]
@@ -469,5 +481,45 @@ mod tests {
     fn countdown_line_ends_at_target() {
         assert_eq!(countdown_line(secs(0)), None);
         assert_eq!(countdown_line(secs(-1)), None);
+    }
+
+    fn resolve_in_new_york(now: &str, time: &str) -> Result<String, String> {
+        let tz = jiff::tz::TimeZone::get("America/New_York").unwrap();
+        let now = civil(now).to_zoned_datetime(tz).unwrap();
+        resolve_target_time_from(time, &now)
+            .map(|z| z.strftime("%Y-%m-%d %H:%M:%S %:z").to_string())
+            .map_err(|e| e.to_string())
+    }
+
+    #[test]
+    fn resolve_returns_target_in_the_time_zone_of_now() {
+        assert_eq!(
+            resolve_in_new_york("2026-07-01 20:00:00", "21:00"),
+            Ok("2026-07-01 21:00:00 -04:00".to_string())
+        );
+    }
+
+    #[test]
+    fn resolve_rejects_time_skipped_by_dst() {
+        assert_eq!(
+            resolve_in_new_york("2026-03-08 01:00:00", "02:30"),
+            Err("Failed to resolve target time".to_string())
+        );
+    }
+
+    #[test]
+    fn resolve_rejects_time_repeated_by_dst() {
+        assert_eq!(
+            resolve_in_new_york("2026-11-01 00:30:00", "01:30"),
+            Err("Failed to resolve target time".to_string())
+        );
+    }
+
+    #[test]
+    fn resolve_reports_invalid_format() {
+        assert_eq!(
+            resolve_in_new_york("2026-07-01 20:00:00", "25:00"),
+            Err("Invalid time format: '25:00'. Use HH:MM (e.g. 21:00)".to_string())
+        );
     }
 }

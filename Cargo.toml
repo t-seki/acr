@@ -44,8 +44,8 @@ arboard = "3"
 
 # utility
 dirs = "7"
-chrono = "0.4"
 shlex = "2"
+jiff = "1.1.1"
 
 [dev-dependencies]
 tempfile = "=3.27.0"

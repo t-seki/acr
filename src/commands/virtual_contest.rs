@@ -1,5 +1,3 @@
-use chrono::Timelike;
-
 use crate::atcoder;
 use crate::browser;
 use crate::workspace;
@@ -27,7 +25,7 @@ pub async fn execute(
     };
 
     // Format as YYYY-MM-DD HH:MM:SS for pasting into AtCoder form
-    let formatted_time = target.format("%Y-%m-%d %H:%M:%S").to_string();
+    let formatted_time = target.strftime("%Y-%m-%d %H:%M:%S").to_string();
 
     // Copy to clipboard
     let copied = arboard::Clipboard::new()
@@ -54,18 +52,21 @@ pub async fn execute(
 
 /// Auto-calculate start time: next full minute + 1 minute buffer.
 /// E.g., if now is 07:56:25, returns 07:58:00.
-fn auto_calculate_start_time() -> chrono::DateTime<chrono::Local> {
-    start_time_from(chrono::Local::now())
+fn auto_calculate_start_time() -> jiff::ZonedDateTime {
+    start_time_from(&jiff::ZonedDateTime::now())
 }
 
-fn start_time_from<Tz: chrono::TimeZone>(now: chrono::DateTime<Tz>) -> chrono::DateTime<Tz> {
-    let next_minute = now + chrono::Duration::minutes(1);
-    let rounded = next_minute
-        .with_second(0)
+fn start_time_from(now: &jiff::ZonedDateTime) -> jiff::ZonedDateTime {
+    let minute = jiff::SignedDuration::from_mins(1);
+    let rounded = now
+        .checked_add(minute)
         .unwrap()
-        .with_nanosecond(0)
+        .with()
+        .second(0)
+        .subsec_nanosecond(0)
+        .build()
         .unwrap();
-    rounded + chrono::Duration::minutes(1)
+    rounded.checked_add(minute).unwrap()
 }
 
 #[cfg(test)]
@@ -73,8 +74,12 @@ mod tests {
     use super::*;
 
     fn start(now: &str) -> String {
-        let now = chrono::DateTime::parse_from_rfc3339(now).unwrap();
-        start_time_from(now).format("%Y-%m-%d %H:%M:%S").to_string()
+        let now: jiff::Timestamp = now.parse().unwrap();
+        let offset = jiff::tz::Offset::from_hours(9).unwrap();
+        let now = now.to_zoned_datetime(jiff::tz::TimeZone::fixed(offset));
+        start_time_from(&now)
+            .strftime("%Y-%m-%d %H:%M:%S")
+            .to_string()
     }
 
     #[test]
