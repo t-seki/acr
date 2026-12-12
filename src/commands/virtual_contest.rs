@@ -55,7 +55,10 @@ pub async fn execute(
 /// Auto-calculate start time: next full minute + 1 minute buffer.
 /// E.g., if now is 07:56:25, returns 07:58:00.
 fn auto_calculate_start_time() -> chrono::DateTime<chrono::Local> {
-    let now = chrono::Local::now();
+    start_time_from(chrono::Local::now())
+}
+
+fn start_time_from<Tz: chrono::TimeZone>(now: chrono::DateTime<Tz>) -> chrono::DateTime<Tz> {
     let next_minute = now + chrono::Duration::minutes(1);
     let rounded = next_minute
         .with_second(0)
@@ -63,4 +66,29 @@ fn auto_calculate_start_time() -> chrono::DateTime<chrono::Local> {
         .with_nanosecond(0)
         .unwrap();
     rounded + chrono::Duration::minutes(1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn start(now: &str) -> String {
+        let now = chrono::DateTime::parse_from_rfc3339(now).unwrap();
+        start_time_from(now).format("%Y-%m-%d %H:%M:%S").to_string()
+    }
+
+    #[test]
+    fn start_time_is_next_full_minute_plus_one() {
+        assert_eq!(start("2026-12-12T07:56:25.5+09:00"), "2026-12-12 07:58:00");
+        assert_eq!(start("2026-12-12T07:56:00+09:00"), "2026-12-12 07:58:00");
+        assert_eq!(
+            start("2026-12-12T07:56:59.999+09:00"),
+            "2026-12-12 07:58:00"
+        );
+    }
+
+    #[test]
+    fn start_time_rolls_over_midnight() {
+        assert_eq!(start("2026-12-31T23:58:30+09:00"), "2027-01-01 00:00:00");
+    }
 }
