@@ -20,3 +20,9 @@ publish-jobs = ["homebrew"]
 # Attach to the draft GitHub Release that release-please already creates
 # instead of trying to create a new one (which would conflict).
 create-release = false
+
+# Runners that override dist's defaults. dist 0.31.0 still maps this target to
+# macos-14, which GitHub retired on 2026-11-02. Drop this once
+# cargo-dist-version is 0.34.0 or newer (its default is macos-15).
+[dist.github-custom-runners]
+aarch64-apple-darwin = "macos-15"
