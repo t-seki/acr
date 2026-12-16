@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.3](https://github.com/t-seki/acr/compare/v0.7.2...v0.7.3) (2026-12-16)
+
+
+### Bug Fixes
+
+* **ci:** aarch64-apple-darwin のビルドを macos-15 ランナーで行う ([#200](https://github.com/t-seki/acr/issues/200)) ([a056269](https://github.com/t-seki/acr/commit/a056269140706b8c2cae3bb5ee991dbc0cbc1f0e))
+
 ## [0.7.2](https://github.com/t-seki/acr/compare/v0.7.1...v0.7.2) (2026-12-16)
 
 
